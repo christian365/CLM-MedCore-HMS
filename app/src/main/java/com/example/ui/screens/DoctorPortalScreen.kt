@@ -70,6 +70,7 @@ import com.example.ui.components.ClinicalStatusPill
 import com.example.ui.components.EcosystemHeaderBanner
 import com.example.ui.components.VitalBadge
 import com.example.ui.components.toneForStatus
+import com.example.ui.localization.labelsFor
 import com.example.ui.theme.ClinicalCritical
 import com.example.ui.theme.ClinicalCriticalContainer
 import com.example.ui.theme.ClinicalInfo
@@ -80,14 +81,15 @@ import com.example.ui.viewmodel.HmsUiState
 @Composable
 fun DoctorPortalScreen(
     uiState: HmsUiState,
-    onOpenServerConfig: () -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
+    onStatusBadgeClick: () -> Unit,
+    onLogout: () -> Unit,
     onSelectPatient: (String?) -> Unit,
     onUpdateScheduleStatus: (String, String) -> Unit,
     onDecidePrescription: (String, String, String) -> Unit,
     onOpenPatientRadiology: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val labels = labelsFor(uiState.connectionConfig.appLanguage)
     val selectedPatient = uiState.patients.firstOrNull { it.id == uiState.selectedPatientId }
 
     if (selectedPatient != null) {
@@ -118,11 +120,12 @@ fun DoctorPortalScreen(
     ) {
         item {
             EcosystemHeaderBanner(
-                title = "Doctor Clinical Portal",
-                subtitle = "Dr. S. Reynolds • Internal Medicine & Critical Care",
+                title = labels.doctorPortalTitle,
+                subtitle = "Internal Medicine & Critical Care",
                 config = uiState.connectionConfig,
-                onServerClick = onOpenServerConfig,
-                onToggleDarkTheme = onToggleDarkTheme
+                currentUser = uiState.currentUser,
+                onStatusBadgeClick = onStatusBadgeClick,
+                onLogout = onLogout
             )
         }
 

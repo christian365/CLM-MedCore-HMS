@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.GridOn
@@ -49,15 +51,16 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -76,14 +79,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -97,22 +102,25 @@ import com.example.data.remote.HmsUrlValidator
 import com.example.ui.components.ClinicalStatusPill
 import com.example.ui.components.EcosystemHeaderBanner
 import com.example.ui.components.toneForStatus
+import com.example.ui.localization.labelsFor
 import com.example.ui.theme.PacsDarkroom
 import com.example.ui.theme.PacsOverlayText
 import com.example.ui.theme.SkyLightBright
 import com.example.ui.viewmodel.HmsUiState
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
 fun RadiologyPortalScreen(
     uiState: HmsUiState,
-    onOpenServerConfig: () -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
+    onStatusBadgeClick: () -> Unit,
+    onLogout: () -> Unit,
     onSelectStudy: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeStudy = uiState.radiologyStudies.firstOrNull { it.id == uiState.selectedStudyId }
+    val labels = labelsFor(uiState.connectionConfig.appLanguage)
 
     if (activeStudy != null) {
         BackHandler { onSelectStudy(null) }
@@ -120,7 +128,7 @@ fun RadiologyPortalScreen(
             study = activeStudy,
             config = uiState.connectionConfig,
             onBack = { onSelectStudy(null) },
-            onOpenServerConfig = onOpenServerConfig,
+            onOpenServerConfig = onStatusBadgeClick,
             modifier = modifier
         )
         return
@@ -140,11 +148,12 @@ fun RadiologyPortalScreen(
     ) {
         item {
             EcosystemHeaderBanner(
-                title = "Radiology & PACS Viewer",
-                subtitle = "Native DICOM Viewport + OHIF WebView Wrapper • Study Reports",
+                title = labels.radiologyPortalTitle,
+                subtitle = "Native DICOM Multi-Slice Viewport + OHIF WebView Wrapper",
                 config = uiState.connectionConfig,
-                onServerClick = onOpenServerConfig,
-                onToggleDarkTheme = onToggleDarkTheme
+                currentUser = uiState.currentUser,
+                onStatusBadgeClick = onStatusBadgeClick,
+                onLogout = onLogout
             )
         }
 
@@ -268,10 +277,9 @@ private fun RadiologyStudyViewer(
     onOpenServerConfig: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var viewerMode by remember { mutableIntStateOf(0) } // 0 = Native DICOM, 1 = OHIF WebView, 2 = Report
+    var viewerMode by remember { mutableIntStateOf(0) } // 0 = DICOM, 1 = OHIF Web, 2 = Report
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Top Study Header Bar
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
@@ -308,7 +316,7 @@ private fun RadiologyStudyViewer(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                val modeLabels = listOf("Native DICOM", "OHIF WebView", "Report")
+                val modeLabels = listOf("DICOM", "OHIF Web", "Report")
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     modeLabels.forEachIndexed { idx, label ->
                         SegmentedButton(
@@ -343,17 +351,72 @@ private fun NativeDicomViewport(
     study: RadiologyStudyEntity,
     modifier: Modifier = Modifier
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var contrast by remember { mutableFloatStateOf(1.0f) } // Window Width proxy
-    var brightness by remember { mutableFloatStateOf(0f) }  // Window Level proxy
-    var invertFilm by remember { mutableStateOf(false) }
-    var showOverlayGrid by remember { mutableStateOf(true) }
-    var currentSlice by remember { mutableIntStateOf(1) }
+    var scale by remember(study.id) { mutableFloatStateOf(1f) }
+    var offset by remember(study.id) { mutableStateOf(Offset.Zero) }
+    var contrast by remember(study.id) { mutableFloatStateOf(1.0f) }
+    var brightness by remember(study.id) { mutableFloatStateOf(0f) }
+    var invertFilm by remember(study.id) { mutableStateOf(false) }
+    var showOverlayGrid by remember(study.id) { mutableStateOf(true) }
+    // Keep continuous Float state so Slider never snaps back to 1 during slow drags
+    var slicePosition by remember(study.id) { mutableFloatStateOf(1f) }
 
-    val colorFilter = remember(contrast, brightness, invertFilm) {
-        val c = if (invertFilm) -contrast else contrast
-        val b = if (invertFilm) 255f - brightness else brightness
+    val currentSlice = slicePosition.roundToInt().coerceIn(1, study.totalSlices)
+    val sliceFraction = if (study.totalSlices > 1) {
+        (currentSlice - 1).toFloat() / (study.totalSlices - 1).toFloat()
+    } else {
+        0f
+    }
+    val midDistance = abs(sliceFraction - 0.5f) * 2f
+
+    // Anatomical cross-section progression per slice
+    val sliceScaleMod = when (study.modality) {
+        "MR" -> 1.05f - 0.30f * (midDistance * midDistance)
+        "CT" -> 1.03f - 0.18f * (midDistance * midDistance)
+        else -> if (currentSlice == 2) 0.94f else 1f
+    }
+    val sliceShiftY = when (study.modality) {
+        "MR" -> (sliceFraction - 0.5f) * 26f
+        "CT" -> (sliceFraction - 0.5f) * 22f
+        else -> 0f
+    }
+    val sliceShiftX = if (study.modality == "CR" && currentSlice == 2) 18f else 0f
+    val sliceContrastMod = when (study.modality) {
+        "MR" -> 1f + (sliceFraction - 0.5f) * 0.24f
+        "CT" -> 1f - (sliceFraction - 0.5f) * 0.20f
+        else -> if (currentSlice == 2) 1.18f else 1f
+    }
+    val sliceBrightnessMod = when (study.modality) {
+        "MR" -> -midDistance * 16f
+        "CT" -> (sliceFraction - 0.5f) * 20f
+        else -> if (currentSlice == 2) -10f else 0f
+    }
+
+    val zLocationMm = when (study.modality) {
+        "MR" -> sliceFraction * 96f - 48f
+        "CT" -> 120f - sliceFraction * 300f
+        else -> 0f
+    }
+    val anatomicalPlaneLabel = when (study.modality) {
+        "MR" -> when {
+            sliceFraction < 0.25f -> "Inferior Skull Base / Cerebellum"
+            sliceFraction < 0.55f -> "Mid-Ventricular / Basal Ganglia"
+            sliceFraction < 0.80f -> "Corona Radiata / Centrum Semiovale"
+            else -> "Superior Vertex / High Convexity"
+        }
+        "CT" -> when {
+            sliceFraction < 0.25f -> "Subdiaphragmatic / Hepatic Dome"
+            sliceFraction < 0.55f -> "Portal Venous / Renal Hilum"
+            sliceFraction < 0.80f -> "Infrarenal / Mesenteric"
+            else -> "Iliac Crest / Pelvic Inlet"
+        }
+        else -> if (currentSlice == 1) "PA Frontal Projection" else "Lateral / Oblique Contrast View"
+    }
+
+    val colorFilter = remember(contrast, brightness, invertFilm, sliceContrastMod, sliceBrightnessMod) {
+        val effContrast = contrast * sliceContrastMod
+        val effBrightness = brightness + sliceBrightnessMod
+        val c = if (invertFilm) -effContrast else effContrast
+        val b = if (invertFilm) 255f - effBrightness else effBrightness
         val matrix = ColorMatrix(
             floatArrayOf(
                 c, 0f, 0f, 0f, b,
@@ -365,6 +428,15 @@ private fun NativeDicomViewport(
         ColorFilter.colorMatrix(matrix)
     }
 
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = Color(0xFF101C2B),
+        labelColor = Color(0xFFE2E8F0),
+        iconColor = SkyLightBright,
+        selectedContainerColor = Color(0xFF0C4A6E),
+        selectedLabelColor = Color.White,
+        selectedLeadingIconColor = SkyLightBright
+    )
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -372,14 +444,13 @@ private fun NativeDicomViewport(
             .verticalScroll(rememberScrollState())
             .padding(14.dp)
     ) {
-        // PACS Canvas Viewport
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color.Black)
-                .pointerInput(Unit) {
+                .pointerInput(study.id) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         val newScale = (scale * zoom).coerceIn(1f, 4.5f)
                         scale = newScale
@@ -397,20 +468,23 @@ private fun NativeDicomViewport(
         ) {
             Image(
                 painter = painterResource(id = drawableForStudy(study.drawableKey)),
-                contentDescription = "DICOM scan for ${study.studyTitle}",
+                contentDescription = "DICOM scan slice $currentSlice for ${study.studyTitle}",
                 contentScale = ContentScale.Fit,
                 colorFilter = colorFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                        val totalScale = scale * sliceScaleMod
+                        scaleX = totalScale
+                        scaleY = totalScale
+                        translationX = offset.x + sliceShiftX
+                        translationY = offset.y + sliceShiftY
+                        if (study.modality == "CR" && currentSlice == 2) {
+                            rotationY = 18f
+                        }
                     }
             )
 
-            // Diagnostic Crosshair & Calibration Scale Overlay
             if (showOverlayGrid) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
@@ -428,10 +502,11 @@ private fun NativeDicomViewport(
                         end = Offset(cx, cy + crosshairLen),
                         strokeWidth = 1.5f
                     )
-                    // Right-side 10cm calibration ruler
+
+                    // Right-side calibration ruler
                     val rx = size.width - 18.dp.toPx()
-                    val rTop = size.height * 0.25f
-                    val rBottom = size.height * 0.75f
+                    val rTop = size.height * 0.20f
+                    val rBottom = size.height * 0.68f
                     drawLine(
                         color = PacsOverlayText.copy(alpha = 0.7f),
                         start = Offset(rx, rTop),
@@ -445,6 +520,43 @@ private fun NativeDicomViewport(
                             start = Offset(rx - 8.dp.toPx(), ty),
                             end = Offset(rx, ty),
                             strokeWidth = 2f
+                        )
+                    }
+
+                    // Bottom-right Scout Slice-Plane Indicator for multi-slice CT/MR
+                    if (study.totalSlices > 1) {
+                        val boxW = 42.dp.toPx()
+                        val boxH = 54.dp.toPx()
+                        val boxLeft = size.width - boxW - 12.dp.toPx()
+                        val boxTop = size.height - boxH - 28.dp.toPx()
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            topLeft = Offset(boxLeft, boxTop),
+                            size = Size(boxW, boxH),
+                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = PacsOverlayText.copy(alpha = 0.45f),
+                            topLeft = Offset(boxLeft, boxTop),
+                            size = Size(boxW, boxH),
+                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                        // Stylized anatomy outline inside scout box
+                        drawOval(
+                            color = Color.White.copy(alpha = 0.35f),
+                            topLeft = Offset(boxLeft + 9.dp.toPx(), boxTop + 7.dp.toPx()),
+                            size = Size(boxW - 18.dp.toPx(), boxH - 14.dp.toPx()),
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                        // Active slice horizontal laser line (bottom-to-top for MR, top-to-bottom for CT)
+                        val lineRatio = if (study.modality == "MR") 1f - sliceFraction else sliceFraction
+                        val lineY = boxTop + 8.dp.toPx() + lineRatio * (boxH - 16.dp.toPx())
+                        drawLine(
+                            color = SkyLightBright,
+                            start = Offset(boxLeft + 3.dp.toPx(), lineY),
+                            end = Offset(boxLeft + boxW - 3.dp.toPx(), lineY),
+                            strokeWidth = 2.2.dp.toPx()
                         )
                     }
                 }
@@ -467,8 +579,8 @@ private fun NativeDicomViewport(
                     style = MaterialTheme.typography.labelSmall
                 )
                 Text(
-                    text = study.studyDate,
-                    color = Color.White.copy(alpha = 0.7f),
+                    text = anatomicalPlaneLabel,
+                    color = SkyLightBright,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -483,8 +595,16 @@ private fun NativeDicomViewport(
                 Text(
                     text = "IMG $currentSlice/${study.totalSlices}",
                     color = PacsOverlayText,
-                    style = MaterialTheme.typography.labelSmall
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.testTag("dicom_slice_hud")
                 )
+                if (study.modality != "CR") {
+                    Text(
+                        text = String.format(Locale.US, "Z %+.1f mm", zLocationMm),
+                        color = SkyLightBright,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
                 Text(
                     text = String.format(Locale.US, "ZOOM %.1fx", scale),
                     color = Color.White.copy(alpha = 0.85f),
@@ -495,7 +615,7 @@ private fun NativeDicomViewport(
             // DICOM Bottom-Left Technical HUD
             Text(
                 text = "WW ${(contrast * 400).roundToInt()} • WL ${(brightness + 40).roundToInt()} • ${study.technicalParams}",
-                color = Color.White.copy(alpha = 0.75f),
+                color = Color.White.copy(alpha = 0.78f),
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -517,6 +637,7 @@ private fun NativeDicomViewport(
             FilterChip(
                 selected = invertFilm,
                 onClick = { invertFilm = !invertFilm },
+                colors = chipColors,
                 label = { Text("Invert") },
                 leadingIcon = { Icon(Icons.Rounded.InvertColors, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("dicom_invert_toggle")
@@ -524,15 +645,17 @@ private fun NativeDicomViewport(
             FilterChip(
                 selected = showOverlayGrid,
                 onClick = { showOverlayGrid = !showOverlayGrid },
+                colors = chipColors,
                 label = { Text("HUD Grid") },
                 leadingIcon = { Icon(Icons.Rounded.GridOn, contentDescription = null, modifier = Modifier.size(16.dp)) }
             )
             FilterChip(
-                selected = false,
+                selected = contrast > 1.25f,
                 onClick = {
                     contrast = 1.35f
                     brightness = -20f
                 },
+                colors = chipColors,
                 label = { Text("Bone/Detail") },
                 leadingIcon = { Icon(Icons.Rounded.Contrast, contentDescription = null, modifier = Modifier.size(16.dp)) }
             )
@@ -544,7 +667,9 @@ private fun NativeDicomViewport(
                     contrast = 1f
                     brightness = 0f
                     invertFilm = false
+                    slicePosition = 1f
                 },
+                colors = chipColors,
                 label = { Text("Reset") },
                 leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.testTag("dicom_reset_button")
@@ -553,7 +678,7 @@ private fun NativeDicomViewport(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Slice Stack Scrubber (if multi-slice)
+        // Multi-Slice Stack Scrubber + Prev/Next Buttons
         if (study.totalSlices > 1) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -564,19 +689,56 @@ private fun NativeDicomViewport(
                 Text(
                     "Slice $currentSlice of ${study.totalSlices}",
                     color = SkyLightBright,
-                    style = MaterialTheme.typography.labelMedium
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.testTag("dicom_slice_counter")
                 )
             }
-            Slider(
-                value = currentSlice.toFloat(),
-                onValueChange = { currentSlice = it.roundToInt().coerceIn(1, study.totalSlices) },
-                valueRange = 1f..study.totalSlices.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = SkyLightBright, activeTrackColor = SkyLightBright),
-                modifier = Modifier.testTag("dicom_slice_slider")
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(
+                    onClick = {
+                        slicePosition = (currentSlice - 1).coerceAtLeast(1).toFloat()
+                    },
+                    enabled = currentSlice > 1,
+                    modifier = Modifier.testTag("dicom_prev_slice")
+                ) {
+                    Icon(
+                        Icons.Rounded.ChevronLeft,
+                        contentDescription = "Previous slice",
+                        tint = if (currentSlice > 1) SkyLightBright else Color.Gray
+                    )
+                }
+                Slider(
+                    value = slicePosition,
+                    onValueChange = { slicePosition = it.coerceIn(1f, study.totalSlices.toFloat()) },
+                    valueRange = 1f..study.totalSlices.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = SkyLightBright,
+                        activeTrackColor = SkyLightBright,
+                        inactiveTrackColor = Color(0xFF1E3A5F)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("dicom_slice_slider")
+                )
+                IconButton(
+                    onClick = {
+                        slicePosition = (currentSlice + 1).coerceAtMost(study.totalSlices).toFloat()
+                    },
+                    enabled = currentSlice < study.totalSlices,
+                    modifier = Modifier.testTag("dicom_next_slice")
+                ) {
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = "Next slice",
+                        tint = if (currentSlice < study.totalSlices) SkyLightBright else Color.Gray
+                    )
+                }
+            }
         }
 
-        // Window Width / Level Sliders
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -593,7 +755,11 @@ private fun NativeDicomViewport(
             value = contrast,
             onValueChange = { contrast = it },
             valueRange = 0.5f..2.2f,
-            colors = SliderDefaults.colors(thumbColor = SkyLightBright, activeTrackColor = SkyLightBright)
+            colors = SliderDefaults.colors(
+                thumbColor = SkyLightBright,
+                activeTrackColor = SkyLightBright,
+                inactiveTrackColor = Color(0xFF1E3A5F)
+            )
         )
 
         Row(
@@ -612,7 +778,11 @@ private fun NativeDicomViewport(
             value = brightness,
             onValueChange = { brightness = it },
             valueRange = -90f..90f,
-            colors = SliderDefaults.colors(thumbColor = SkyLightBright, activeTrackColor = SkyLightBright)
+            colors = SliderDefaults.colors(
+                thumbColor = SkyLightBright,
+                activeTrackColor = SkyLightBright,
+                inactiveTrackColor = Color(0xFF1E3A5F)
+            )
         )
     }
 }
@@ -626,7 +796,6 @@ private fun OhifWebViewWrapper(
     onFallbackToNative: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val targetUrl = remember(config, study.studyInstanceUid) {
         config.buildOhifStudyUrl(study.studyInstanceUid)
     }
@@ -643,7 +812,6 @@ private fun OhifWebViewWrapper(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Secure OHIF Address Bar
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.fillMaxWidth()
@@ -681,7 +849,7 @@ private fun OhifWebViewWrapper(
                     onClick = onOpenServerConfig,
                     modifier = Modifier.testTag("ohif_server_config_button")
                 ) {
-                    Icon(Icons.Rounded.SettingsEthernet, contentDescription = "Configure OHIF Port & IP")
+                    Icon(Icons.Rounded.SettingsEthernet, contentDescription = "HMS Link Admin Settings")
                 }
             }
         }
@@ -719,8 +887,8 @@ private fun OhifWebViewWrapper(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = when {
-                            !isSafeUrl -> "Configured OHIF URL is invalid. Update the host and port in HMS Link."
-                            !config.useHttps -> "HTTPS/TLS is currently disabled. Enable HTTPS for clinical OHIF WebView access."
+                            !isSafeUrl -> "Configured OHIF URL is invalid. Ask an Administrator to update it in the Admin Portal."
+                            !config.useHttps -> "HTTPS/TLS is disabled. Ask an Administrator to enable HTTPS in the Admin Portal."
                             else -> "Could not reach ${config.ohifHost}:${config.ohifPort} (${loadError}). Once your HMS & OHIF server ports are online, this WebView loads StudyInstanceUIDs=${study.studyInstanceUid.take(24)}..."
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -729,7 +897,7 @@ private fun OhifWebViewWrapper(
                     Spacer(modifier = Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = onOpenServerConfig) {
-                            Text("Configure IP & Port")
+                            Text("Admin HMS Link")
                         }
                         Button(onClick = onFallbackToNative) {
                             Text("Use Native DICOM")

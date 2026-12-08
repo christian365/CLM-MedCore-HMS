@@ -63,6 +63,7 @@ import com.example.ui.components.ClinicalKpiCard
 import com.example.ui.components.ClinicalStatusPill
 import com.example.ui.components.EcosystemHeaderBanner
 import com.example.ui.components.toneForStatus
+import com.example.ui.localization.labelsFor
 import com.example.ui.theme.ClinicalCritical
 import com.example.ui.theme.ClinicalInfo
 import com.example.ui.theme.ClinicalSuccess
@@ -73,13 +74,14 @@ import java.util.Locale
 @Composable
 fun PatientPortalScreen(
     uiState: HmsUiState,
-    onOpenServerConfig: () -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
+    onStatusBadgeClick: () -> Unit,
+    onLogout: () -> Unit,
     onBookAppointment: (String, String, String, String, String, String, String) -> Unit,
     onCancelAppointment: (String) -> Unit,
     onPayInvoice: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val labels = labelsFor(uiState.connectionConfig.appLanguage)
     var activeTab by remember { mutableIntStateOf(0) }
     var showBookingDialog by remember { mutableStateOf(false) }
 
@@ -95,11 +97,12 @@ fun PatientPortalScreen(
     ) {
         item {
             EcosystemHeaderBanner(
-                title = "Patient Care Portal",
-                subtitle = "Elena Vance • MRN-482910 • Primary Care Linked",
+                title = labels.patientPortalTitle,
+                subtitle = "MRN-482910 • Primary Care Linked",
                 config = uiState.connectionConfig,
-                onServerClick = onOpenServerConfig,
-                onToggleDarkTheme = onToggleDarkTheme
+                currentUser = uiState.currentUser,
+                onStatusBadgeClick = onStatusBadgeClick,
+                onLogout = onLogout
             )
         }
 

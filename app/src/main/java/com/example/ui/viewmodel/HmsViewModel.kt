@@ -11,15 +11,17 @@ import com.example.data.local.LabResultEntity
 import com.example.data.local.PatientRecordEntity
 import com.example.data.local.PrescriptionEntity
 import com.example.data.local.RadiologyStudyEntity
+import com.example.data.local.UserAccountEntity
+import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.AppPortal
 import com.example.data.preferences.HmsConnectionConfig
 import com.example.data.preferences.HmsConnectionPreferences
 import com.example.data.repository.EndpointTestResult
 import com.example.data.repository.HmsRepository
+import com.example.data.repository.UserRole
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -27,6 +29,10 @@ import kotlinx.coroutines.launch
 data class HmsUiState(
     val isLoading: Boolean = true,
     val connectionConfig: HmsConnectionConfig = HmsConnectionConfig(),
+    val users: List<UserAccountEntity> = emptyList(),
+    val currentUser: UserAccountEntity? = null,
+    val hasAdminAccount: Boolean = false,
+    val authError: String? = null,
     val patients: List<PatientRecordEntity> = emptyList(),
     val schedules: List<DoctorScheduleEntity> = emptyList(),
     val prescriptions: List<PrescriptionEntity> = emptyList(),
@@ -49,12 +55,10 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedPatientId = MutableStateFlow<String?>(null)
     private val _selectedStudyId = MutableStateFlow<String?>(null)
     private val _statusBanner = MutableStateFlow<String?>(null)
+    private val _authError = MutableStateFlow<String?>(null)
     private val _isTesting = MutableStateFlow(false)
     private val _endpointTestResult = MutableStateFlow<EndpointTestResult?>(null)
     private val _isReady = MutableStateFlow(false)
-
-    val selectedPatientId: StateFlow<String?> = _selectedPatientId.asStateFlow()
-    val selectedStudyId: StateFlow<String?> = _selectedStudyId.asStateFlow()
 
     private val coreDataFlow = combine(
         repository.connectionConfig,
@@ -70,19 +74,29 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
         repository.labResults,
         repository.billingInvoices,
         repository.radiologyStudies,
+        repository.userAccounts,
         _isReady
-    ) { labs, invoices, studies, ready ->
-        DiagnosticsTuple(labs, invoices, studies, ready)
+    ) { labs, invoices, studies, users, ready ->
+        DiagnosticsTuple(labs, invoices, studies, users, ready)
     }
 
     private val interactionFlow = combine(
         _selectedPatientId,
         _selectedStudyId,
         _statusBanner,
+        _authError,
         _isTesting,
         _endpointTestResult
-    ) { patId, studyId, banner, testing, testResult ->
-        InteractionTuple(patId, studyId, banner, testing, testResult)
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        InteractionTuple(
+            selectedPatientId = arr[0] as String?,
+            selectedStudyId = arr[1] as String?,
+            statusBanner = arr[2] as String?,
+            authError = arr[3] as String?,
+            isTesting = arr[4] as Boolean,
+            testResult = arr[5] as EndpointTestResult?
+        )
     }
 
     val uiState: StateFlow<HmsUiState> = combine(
@@ -90,9 +104,17 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
         diagnosticsDataFlow,
         interactionFlow
     ) { core, diag, inter ->
+        val activeUser = core.config.loggedInUserId?.let { uid ->
+            diag.users.firstOrNull { it.id == uid && it.isActive }
+        }
+        val hasAdmin = diag.users.any { it.role == UserRole.ADMIN.name }
         HmsUiState(
             isLoading = !diag.ready,
             connectionConfig = core.config,
+            users = diag.users,
+            currentUser = activeUser,
+            hasAdminAccount = hasAdmin,
+            authError = inter.authError,
             patients = core.patients,
             schedules = core.schedules,
             prescriptions = core.prescriptions,
@@ -119,15 +141,133 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
+    fun registerUser(
+        fullName: String,
+        username: String,
+        email: String,
+        role: UserRole,
+        departmentOrMrn: String,
+        password: String,
+        requestedByAdmin: Boolean = false,
+        autoSignIn: Boolean = true
+    ) {
+        viewModelScope.launch {
+            _authError.value = null
+            repository.registerUser(
+                fullName = fullName,
+                username = username,
+                email = email,
+                role = role,
+                departmentOrMrn = departmentOrMrn,
+                password = password,
+                requestedByAdmin = requestedByAdmin,
+                autoSignIn = autoSignIn
+            ).onSuccess { created ->
+                _statusBanner.value = if (autoSignIn) {
+                    "Welcome, ${created.fullName} (${created.role})"
+                } else {
+                    "Registered ${created.fullName} as ${created.role}"
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Registration failed"
+                _authError.value = msg
+                _statusBanner.value = msg
+            }
+        }
+    }
+
+    fun login(identifier: String, password: String) {
+        viewModelScope.launch {
+            _authError.value = null
+            repository.login(identifier, password)
+                .onSuccess { user ->
+                    _selectedPatientId.value = null
+                    _selectedStudyId.value = null
+                    _statusBanner.value = "Signed in as ${user.fullName} (${user.role})"
+                }
+                .onFailure { err ->
+                    _authError.value = err.localizedMessage ?: "Sign-in failed"
+                }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            _selectedPatientId.value = null
+            _selectedStudyId.value = null
+            repository.logout()
+            _authError.value = null
+        }
+    }
+
+    fun setUserActive(userId: String, isActive: Boolean) {
+        viewModelScope.launch {
+            repository.setUserActive(userId, isActive)
+                .onSuccess {
+                    _statusBanner.value = if (isActive) "Account activated" else "Account suspended"
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Unable to update account"
+                }
+        }
+    }
+
     fun selectPortal(portal: AppPortal) {
         viewModelScope.launch {
             repository.setActivePortal(portal)
         }
     }
 
+    fun notifyHmsLocked() {
+        _statusBanner.value = "HMS Link settings are locked. Only an Administrator can unlock and configure them."
+    }
+
     fun toggleDarkTheme(enabled: Boolean) {
         viewModelScope.launch {
             repository.setDarkTheme(enabled)
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Admin access required"
+                }
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            repository.setAppLanguage(language)
+                .onSuccess {
+                    _statusBanner.value = "Language set to ${language.displayName}"
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Admin access required"
+                }
+        }
+    }
+
+    fun unlockHmsSettings(adminPassword: String) {
+        viewModelScope.launch {
+            repository.setHmsSettingsLocked(false, adminPassword)
+                .onSuccess {
+                    _statusBanner.value = "HMS Link settings unlocked for editing"
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Unlock failed"
+                }
+        }
+    }
+
+    fun lockHmsSettings() {
+        viewModelScope.launch {
+            repository.setHmsSettingsLocked(true)
+                .onSuccess {
+                    _statusBanner.value = "HMS Link settings locked"
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Lock failed"
+                }
         }
     }
 
@@ -220,7 +360,12 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
     fun saveConnectionConfig(config: HmsConnectionConfig) {
         viewModelScope.launch {
             repository.saveConnectionConfig(config)
-            _statusBanner.value = "HMS configuration saved (${config.dataMode.name.replace('_', ' ')})"
+                .onSuccess {
+                    _statusBanner.value = "HMS configuration saved (${config.dataMode.name.replace('_', ' ')})"
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Unable to save HMS configuration"
+                }
         }
     }
 
@@ -228,9 +373,15 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isTesting.value = true
             _endpointTestResult.value = null
-            repository.saveConnectionConfig(config)
-            val result = repository.testHmsEndpoint(config)
-            _endpointTestResult.value = result
+            val saveRes = repository.saveConnectionConfig(config)
+            if (saveRes.isFailure) {
+                _endpointTestResult.value = EndpointTestResult.Failure(
+                    saveRes.exceptionOrNull()?.localizedMessage ?: "Unlock HMS settings to test changes."
+                )
+            } else {
+                val result = repository.testHmsEndpoint(config)
+                _endpointTestResult.value = result
+            }
             _isTesting.value = false
         }
     }
@@ -257,6 +408,7 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
         val labs: List<LabResultEntity>,
         val invoices: List<BillingInvoiceEntity>,
         val studies: List<RadiologyStudyEntity>,
+        val users: List<UserAccountEntity>,
         val ready: Boolean
     )
 
@@ -264,6 +416,7 @@ class HmsViewModel(application: Application) : AndroidViewModel(application) {
         val selectedPatientId: String?,
         val selectedStudyId: String?,
         val statusBanner: String?,
+        val authError: String?,
         val isTesting: Boolean,
         val testResult: EndpointTestResult?
     )

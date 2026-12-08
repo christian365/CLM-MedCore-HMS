@@ -116,3 +116,18 @@ data class RadiologyStudyEntity(
     val technicalParams: String,
     val drawableKey: String
 )
+
+@Entity(tableName = "user_accounts")
+data class UserAccountEntity(
+    @PrimaryKey val id: String,
+    val fullName: String,
+    val username: String,
+    val email: String,
+    val role: String, // ADMIN, DOCTOR, PATIENT, RADIOLOGIST
+    val departmentOrMrn: String,
+    val passwordSalt: String,
+    val passwordHash: String,
+    val isActive: Boolean = true,
+    val createdAt: String
+)
+

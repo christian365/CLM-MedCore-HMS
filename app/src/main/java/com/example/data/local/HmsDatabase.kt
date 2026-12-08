@@ -13,9 +13,10 @@ import androidx.room.RoomDatabase
         AppointmentEntity::class,
         LabResultEntity::class,
         BillingInvoiceEntity::class,
-        RadiologyStudyEntity::class
+        RadiologyStudyEntity::class,
+        UserAccountEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class HmsDatabase : RoomDatabase() {
@@ -31,7 +32,10 @@ abstract class HmsDatabase : RoomDatabase() {
                     context.applicationContext,
                     HmsDatabase::class.java,
                     "medcore_hms.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

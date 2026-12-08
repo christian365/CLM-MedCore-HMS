@@ -21,7 +21,15 @@ enum class AppPortal {
     DOCTOR,
     PATIENT,
     RADIOLOGY,
-    SERVER
+    ADMIN
+}
+
+enum class AppLanguage(val code: String, val displayName: String) {
+    ENGLISH("en", "English"),
+    FRENCH("fr", "Français"),
+    SPANISH("es", "Español"),
+    PORTUGUESE("pt", "Português"),
+    SWAHILI("sw", "Kiswahili")
 }
 
 data class HmsConnectionConfig(
@@ -34,7 +42,10 @@ data class HmsConnectionConfig(
     val useHttps: Boolean = true,
     val apiToken: String = "",
     val activePortal: AppPortal = AppPortal.DOCTOR,
-    val isDarkTheme: Boolean = false
+    val isDarkTheme: Boolean = false,
+    val isHmsSettingsLocked: Boolean = true,
+    val appLanguage: AppLanguage = AppLanguage.ENGLISH,
+    val loggedInUserId: String? = null
 ) {
     val scheme: String get() = if (useHttps) "https" else "http"
 
@@ -65,6 +76,9 @@ class HmsConnectionPreferences(private val context: Context) {
         val API_TOKEN = stringPreferencesKey("api_token")
         val ACTIVE_PORTAL = stringPreferencesKey("active_portal")
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        val IS_HMS_LOCKED = booleanPreferencesKey("is_hms_locked")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val LOGGED_IN_USER_ID = stringPreferencesKey("logged_in_user_id")
     }
 
     val configFlow: Flow<HmsConnectionConfig> = context.hmsDataStore.data.map { prefs ->
@@ -76,6 +90,10 @@ class HmsConnectionPreferences(private val context: Context) {
             runCatching { AppPortal.valueOf(it) }.getOrNull()
         } ?: AppPortal.DOCTOR
 
+        val language = prefs[Keys.APP_LANGUAGE]?.let {
+            runCatching { AppLanguage.valueOf(it) }.getOrNull()
+        } ?: AppLanguage.ENGLISH
+
         HmsConnectionConfig(
             dataMode = mode,
             hmsHost = prefs[Keys.HMS_HOST] ?: "hms.hospital.local",
@@ -86,7 +104,10 @@ class HmsConnectionPreferences(private val context: Context) {
             useHttps = prefs[Keys.USE_HTTPS] ?: true,
             apiToken = prefs[Keys.API_TOKEN] ?: "",
             activePortal = portal,
-            isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: false
+            isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: false,
+            isHmsSettingsLocked = prefs[Keys.IS_HMS_LOCKED] ?: true,
+            appLanguage = language,
+            loggedInUserId = prefs[Keys.LOGGED_IN_USER_ID]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -102,6 +123,8 @@ class HmsConnectionPreferences(private val context: Context) {
             prefs[Keys.API_TOKEN] = config.apiToken.trim()
             prefs[Keys.ACTIVE_PORTAL] = config.activePortal.name
             prefs[Keys.IS_DARK_THEME] = config.isDarkTheme
+            prefs[Keys.IS_HMS_LOCKED] = config.isHmsSettingsLocked
+            prefs[Keys.APP_LANGUAGE] = config.appLanguage.name
         }
     }
 
@@ -114,6 +137,28 @@ class HmsConnectionPreferences(private val context: Context) {
     suspend fun setDarkTheme(enabled: Boolean) {
         context.hmsDataStore.edit { prefs ->
             prefs[Keys.IS_DARK_THEME] = enabled
+        }
+    }
+
+    suspend fun setHmsSettingsLocked(locked: Boolean) {
+        context.hmsDataStore.edit { prefs ->
+            prefs[Keys.IS_HMS_LOCKED] = locked
+        }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.hmsDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = language.name
+        }
+    }
+
+    suspend fun setLoggedInUserId(userId: String?) {
+        context.hmsDataStore.edit { prefs ->
+            if (userId == null) {
+                prefs.remove(Keys.LOGGED_IN_USER_ID)
+            } else {
+                prefs[Keys.LOGGED_IN_USER_ID] = userId
+            }
         }
     }
 }

@@ -67,4 +67,22 @@ interface HmsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRadiologyStudies(items: List<RadiologyStudyEntity>)
+
+    @Query("SELECT * FROM user_accounts ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, fullName ASC")
+    fun observeUsers(): Flow<List<UserAccountEntity>>
+
+    @Query("SELECT COUNT(*) FROM user_accounts WHERE role = 'ADMIN'")
+    suspend fun countAdmins(): Int
+
+    @Query("SELECT * FROM user_accounts WHERE LOWER(username) = LOWER(:identifier) OR LOWER(email) = LOWER(:identifier) LIMIT 1")
+    suspend fun findUserByIdentifier(identifier: String): UserAccountEntity?
+
+    @Query("SELECT * FROM user_accounts WHERE id = :id LIMIT 1")
+    suspend fun findUserById(id: String): UserAccountEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertUser(user: UserAccountEntity)
+
+    @Query("UPDATE user_accounts SET isActive = :isActive WHERE id = :userId")
+    suspend fun updateUserActive(userId: String, isActive: Boolean)
 }

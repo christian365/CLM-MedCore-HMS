@@ -16,12 +16,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
@@ -29,8 +28,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -46,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.UserAccountEntity
 import com.example.data.preferences.HmsConnectionConfig
 import com.example.data.preferences.HmsDataMode
 import com.example.ui.theme.ClinicalCritical
@@ -92,10 +90,10 @@ enum class StatusTone {
 }
 
 fun toneForStatus(status: String): StatusTone = when (status.lowercase()) {
-    "approved", "completed", "paid", "confirmed", "normal", "finalized" -> StatusTone.SUCCESS
-    "in progress", "preliminary", "telehealth" -> StatusTone.INFO
-    "pending", "waiting", "high", "low", "held" -> StatusTone.WARNING
-    "critical", "cancelled", "rejected" -> StatusTone.CRITICAL
+    "approved", "completed", "paid", "confirmed", "normal", "finalized", "active" -> StatusTone.SUCCESS
+    "in progress", "preliminary", "telehealth", "doctor", "radiologist" -> StatusTone.INFO
+    "pending", "waiting", "high", "low", "held", "admin" -> StatusTone.WARNING
+    "critical", "cancelled", "rejected", "suspended" -> StatusTone.CRITICAL
     else -> StatusTone.NEUTRAL
 }
 
@@ -104,8 +102,9 @@ fun EcosystemHeaderBanner(
     title: String,
     subtitle: String,
     config: HmsConnectionConfig,
-    onServerClick: () -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
+    currentUser: UserAccountEntity?,
+    onStatusBadgeClick: () -> Unit,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -149,11 +148,13 @@ fun EcosystemHeaderBanner(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Surface(
-                        onClick = onServerClick,
+                        onClick = onStatusBadgeClick,
                         color = Color.White.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("header_hms_status_pill")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -168,17 +169,17 @@ fun EcosystemHeaderBanner(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
-                                imageVector = if (isLive) Icons.Rounded.CloudDone else Icons.Rounded.DeveloperBoard,
-                                contentDescription = null,
+                                imageVector = if (config.isHmsSettingsLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = if (config.isHmsSettingsLocked) "HMS Link Locked" else "HMS Link Unlocked",
                                 tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (isLive) {
                                     "LIVE • ${config.hmsHost}:${config.hmsApiPort}"
                                 } else {
-                                    "SANDBOX • READY"
+                                    if (config.isHmsSettingsLocked) "HMS LOCKED" else "SANDBOX"
                                 },
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall,
@@ -191,34 +192,28 @@ fun EcosystemHeaderBanner(
                     Spacer(modifier = Modifier.width(8.dp))
 
                     Surface(
+                        onClick = onLogout,
                         color = Color.White.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                        modifier = Modifier.testTag("header_logout_button")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(
-                                imageVector = if (config.isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                contentDescription = if (config.isDarkTheme) "Dark theme active" else "Light theme active",
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                            Text(
+                                text = currentUser?.role ?: "USER",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Switch(
-                                checked = config.isDarkTheme,
-                                onCheckedChange = onToggleDarkTheme,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF072D4A),
-                                    checkedTrackColor = Color(0xFF7DD3FC),
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = Color.White.copy(alpha = 0.25f),
-                                    uncheckedBorderColor = Color.White.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier
-                                    .height(28.dp)
-                                    .testTag("header_theme_toggle_switch")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Sign out",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -234,7 +229,7 @@ fun EcosystemHeaderBanner(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = subtitle,
+                        text = currentUser?.let { "${it.fullName} • $subtitle" } ?: subtitle,
                         color = Color.White.copy(alpha = 0.88f),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
