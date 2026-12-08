@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">CLM MedCore HMS</string>
+    <string name="portal_doctor">Doctor</string>
+    <string name="portal_patient">Patient</string>
+    <string name="portal_radiology">Radiology</string>
+    <string name="portal_server">HMS Link</string>
+    <string name="cd_hospital_banner">MedCore Hospital Management System visual banner</string>
+    <string name="cd_dicom_viewport">Interactive DICOM radiology viewport</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_server_settings">HMS Server and Security Configuration</string>
+</resources>

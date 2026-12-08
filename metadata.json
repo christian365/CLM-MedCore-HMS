@@ -1,0 +1,6 @@
+{
+  "name": "CLM MedCore HMS",
+  "description": "Mobile Hospital Management System ecosystem with Doctor Portal, Patient Portal, native DICOM & OHIF Radiology Viewer, and configurable HMS server integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
